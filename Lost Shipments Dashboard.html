@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lost Shipments Dashboard</title>
+<meta name="claude:search" content="A dashboard where you upload an Excel sheet of lost shipments and it keeps only the tracking number, lost date, liable hub, star ID and star name columns. It keeps only rows from an approved list of hubs and drops star accounts whose name starts with FM or BOX. It shows totals, a per-hub bar breakdown, top stars and a searchable table you can download as an Excel workbook or copy back into Excel.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: audit report, calm and exact.
+   IDEA: a loss ledger — the count first, then who is liable.
+   PICTURE: per-hub bar ledger beside the key figure on a yellow slab.
+   COLOUR/TYPE: white, ink #101418, warm yellow #ffd84a only behind the key figure, slate; Manrope + Cairo.
+   LAYOUT: upload, figure + hub bars, then stars, then the full table. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#eef1f4);--mut:light-dark(#5a6672,#98a4b0);--line:light-dark(#e3e7eb,#26303a);--soft:light-dark(#f4f6f8,#18202a);--y:#ffd84a;--bar:light-dark(#3d4b59,#9fb0c0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,44px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.1;margin:0 0 6px;text-wrap:balance}
+h2{font-size:22px;margin:0 0 14px}
+.mut{color:var(--mut)}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--soft);cursor:pointer}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid #2f7de1;outline-offset:2px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0!important;padding:3px 0!important;padding-inline-start:8.5em!important;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+#drop{border:2px dashed var(--line);border-radius:16px;padding:22px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin-top:18px;transition:background .2s}
+#drop.on{background:var(--soft);border-color:var(--ink)}
+#status{font-size:14px}
+</style>
+<section class="band">
+  <h1>Lost Shipments Dashboard</h1>
+  <div class="mut">Upload the Excel file. The page keeps only the five columns, for the approved hubs, without FM and BOX star accounts.</div>
+  <label id="drop" for="file">
+    <div><b>Drop the Excel file here</b> or choose it from your computer<div id="status" class="mut">xlsx · xls · csv — the file is read on your device and is not uploaded anywhere</div></div>
+    <span class="btn pri" style="display:inline-flex;align-items:center">Choose file</span>
+    <input id="file" type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden>
+  </label>
+</section>
+
+<style>
+#res[hidden]{display:none}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:28px;align-items:start}
+.key{background:var(--y);color:#101418;border-radius:16px;padding:24px}
+.key .n{font-size:clamp(48px,8vw,80px);font-weight:700;line-height:1}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px;font-size:14px}
+.facts b{display:block;font-size:22px}
+.bars{display:grid;gap:6px;max-height:430px;overflow:auto;padding-inline-end:4px}
+.row{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr) 3.5em;gap:10px;align-items:center;font-size:14px;cursor:pointer;border-radius:6px;padding:2px 4px}
+.row:hover,.row.sel{background:var(--soft)}
+.row .t{height:14px;background:var(--line);border-radius:4px;overflow:hidden;direction:ltr}
+.row .t i{display:block;height:100%;background:var(--bar)}
+.row .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
+.row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr;text-align:left}
+@media(max-width:800px){.top{grid-template-columns:1fr}}
+</style>
+<div id="res" hidden>
+<section class="band" style="padding-top:0">
+  <div class="top">
+    <div class="key">
+      <div style="font-weight:700">Total lost shipments</div>
+      <div class="n" id="kTotal">0</div>
+      <div id="kRange" style="font-size:14px;margin-top:6px"></div>
+      <div class="facts">
+        <div><b id="kHubs">0</b>Hubs with losses</div>
+        <div><b id="kStars">0</b>Liable stars</div>
+        <div><b id="kHubOut">0</b>Rows removed (hub not in list)</div>
+        <div><b id="kFm">0</b>Rows removed (FM / BOX)</div>
+      </div>
+    </div>
+    <div>
+      <h2>Lost shipments by hub</h2>
+      <div class="mut" style="font-size:14px;margin:-8px 0 10px">Click a hub to filter the page by it</div>
+      <div class="bars" id="bars"></div>
+    </div>
+  </div>
+</section>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:start;font-weight:700;color:var(--mut);border-bottom:2px solid var(--line);padding:8px;white-space:nowrap}
+td{border-bottom:1px solid var(--line);padding:8px}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+.ltr{direction:ltr;text-align:left}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.ctrl input,.ctrl select{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg)}
+.ctrl input[type=search]{flex:1 1 220px}
+.pager{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:14px;flex-wrap:wrap}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+</style>
+<section class="band" style="padding-top:0">
+  <h2>Stars with the most lost shipments</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Liable Star ID</th><th>Liable Star Name</th><th>Liable Hub Name</th><th>Lost count</th></tr></thead><tbody id="stars"></tbody></table></div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <h2>All rows</h2>
+  <div class="ctrl">
+    <input type="search" id="q" placeholder="Search by tracking number or star name / ID">
+    <select id="hub" aria-label="Hub"><option value="">All hubs</option></select>
+    <label class="mut" style="font-size:14px">From <input type="date" id="d1"></label>
+    <label class="mut" style="font-size:14px">To <input type="date" id="d2"></label>
+    <button class="btn" id="clear">Clear filters</button>
+    <button class="btn pri" id="dl" hidden>Download Excel</button>
+    <button class="btn" id="copy">Copy table</button>
+  </div>
+  <div class="mut" id="cnt" style="font-size:14px;margin-bottom:8px"></div>
+  <div class="scroll"><table class="stack"><thead><tr><th>Tracking Number</th><th>Lost Date</th><th>Liable Hub Name</th><th>Liable Star ID</th><th>Liable Star Name</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <div class="pager"><button class="btn" id="prev">Previous</button><span id="pg" class="mut"></span><button class="btn" id="next">Next</button></div>
+</section>
+</div>
+
+<section class="band" style="padding-top:0">
+  <details>
+    <summary style="cursor:pointer;min-height:44px;display:flex;align-items:center"><b>Approved hubs (<span id="hubN"></span>) and filter rules</b></summary>
+    <p class="mut" style="font-size:14px">A row is kept when its Liable Hub Name is one of these hubs (ignoring letter case and extra spaces). It is removed when the star name or star ID starts with FM or BOX.</p>
+    <div id="hubList" dir="ltr" style="columns:14em;font-size:14px;text-align:left"></div>
+  </details>
+</section>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+{
+const HUBS=["3rd settelment","Al Waha hub","Alexandria Hub","Asher Hub","Assiut Hub","Aswan Hub","Banha Hub","Bani Mazar Hub","Behira Hub","Beni Suef Hub","Dikernis Hub","Domiatta Hub","Downtown Hub","Edfo Hub","El Obour Hub","El Quseir Hub","ElAgamy Hub","ElMahala Hub","El-Mansoura Hub","El-Sharkia Hub","Faisal Hub","Faqous Hub","Fayoum Hub","Gesr Elsuez Hub","Hadayk El Ahram Hub","Hadayk October","Haram Hub","Hawamdya Hub","Heliopolis Hub","Helwan Hub","Huarghada Hub","Imbaba Hub","Ismailia Hub","Kafrelsheikh Hub","Katamya-New Hub","Khorshid Hub","Luxor Hub","Maadi Hub","Madinaty Hub","Mansoura-Talkha Hub","Marg Hub","Matrouh Hub","Minya Hub","Mohandseen Hub","Mokattam Hub","Monufia Hub","Nagaa Hammadi Hub","Nasr City Hub","New Cairo Hub","New Giza","New October Hub","New Valley Hub","October Hub","Port Said Hub","Qalyoub Hub","Qena Hub","Sharm EL Sheikh Hub","Sheraton Hub","Shobra Hub","Shorouk Hub","Smouha Hub","Sohag Hub","Suez Hub","Tanta Hub","Zahraa El Maadi Hub","Zahraa Nasr City Hub"];
+const COLS=["Tracking Number","Lost Date","Liable Hub Name","Liable Star ID","Liable Star Name"];
+const norm=s=>String(s??'').replace(/ /g,' ').trim().replace(/\s+/g,' ').toLowerCase();
+const HUBMAP=new Map(HUBS.map(h=>[norm(h),h]));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const fmtD=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const nf=new Intl.NumberFormat('en');
+let ALL=[],VIEW=[],page=0;const PER=100;
+
+$('hubN').textContent=HUBS.length;
+$('hubList').innerHTML=HUBS.map(h=>`<div>${esc(h)}</div>`).join('');
+
+function toDate(v){
+  if(v instanceof Date&&!isNaN(v))return v;
+  if(typeof v==='number'&&v>20000&&v<80000){const p=XLSX.SSF.parse_date_code(v);return new Date(p.y,p.m-1,p.d,p.H,p.M);}
+  if(typeof v==='string'&&v.trim()){
+    const m=v.trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+    if(m)return new Date(+m[3],+m[2]-1,+m[1]);
+    const d=new Date(v);if(!isNaN(d))return d;
+  }
+  return null;
+}
+
+function parse(buf){
+  const wb=XLSX.read(buf,{type:'array',cellDates:true});
+  for(const name of wb.SheetNames){
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:true});
+    for(let r=0;r<Math.min(rows.length,30);r++){
+      const hdr=rows[r].map(norm);
+      const idx=COLS.map(c=>hdr.indexOf(norm(c)));
+      if(idx[0]>-1&&idx[2]>-1)return {rows,r,idx,name};
+    }
+  }
+  return null;
+}
+
+function load(file){
+  $('status').textContent='Reading '+file.name+' …';
+  const fr=new FileReader();
+  fr.onload=()=>{
+    let p;
+    try{p=parse(new Uint8Array(fr.result));}catch(e){$('status').textContent='Could not read this file: '+e.message;return;}
+    if(!p){$('status').textContent='Could not find the Tracking Number and Liable Hub Name columns in this file.';return;}
+    const missing=COLS.filter((c,i)=>p.idx[i]<0);
+    let read=0,hubOut=0,fm=0;ALL=[];
+    for(let r=p.r+1;r<p.rows.length;r++){
+      const row=p.rows[r],g=i=>p.idx[i]<0?'':row[p.idx[i]];
+      const tn=String(g(0)).trim();if(!tn)continue;read++;
+      const hub=HUBMAP.get(norm(g(2)));
+      if(!hub){hubOut++;continue;}
+      const sid=String(g(3)).trim(),sn=String(g(4)).trim();
+      if(/^(fm|box)/i.test(sn)||/^(fm|box)/i.test(sid)){fm++;continue;}
+      const d=toDate(g(1));
+      ALL.push({tn,d,ds:d?fmtD(d):String(g(1)),hub,sid,sn});
+    }
+    $('status').textContent=`${file.name} · sheet "${p.name}" · ${nf.format(read)} rows read, ${nf.format(ALL.length)} kept`+(missing.length?` · missing columns: ${missing.join(', ')}`:'');
+    $('kHubOut').textContent=nf.format(hubOut);$('kFm').textContent=nf.format(fm);
+    const hubs=[...new Set(ALL.map(x=>x.hub))].sort();
+    $('hub').innerHTML='<option value="">All hubs</option>'+hubs.map(h=>`<option>${esc(h)}</option>`).join('');
+    $('res').hidden=false;apply();
+  };
+  fr.readAsArrayBuffer(file);
+}
+
+function apply(){
+  const q=norm($('q').value),hub=$('hub').value,d1=$('d1').value,d2=$('d2').value;
+  VIEW=ALL.filter(x=>(!hub||x.hub===hub)&&(!q||norm(x.tn+' '+x.sid+' '+x.sn).includes(q))&&(!d1||(x.d&&x.ds>=d1))&&(!d2||(x.d&&x.ds<=d2)));
+  page=0;summary();table();
+}
+
+function summary(){
+  const base=ALL.filter(x=>{const d1=$('d1').value,d2=$('d2').value;return(!d1||(x.d&&x.ds>=d1))&&(!d2||(x.d&&x.ds<=d2))});
+  const hub=$('hub').value,set=hub?base.filter(x=>x.hub===hub):base;
+  $('kTotal').textContent=nf.format(set.length);
+  const ds=set.filter(x=>x.d).map(x=>x.ds).sort();
+  $('kRange').textContent=(hub?hub+' · ':'')+(ds.length?`${ds[0]} to ${ds[ds.length-1]}`:'');
+  const byHub=new Map();base.forEach(x=>byHub.set(x.hub,(byHub.get(x.hub)||0)+1));
+  const hs=[...byHub].sort((a,b)=>b[1]-a[1]),mx=hs[0]?.[1]||1;
+  $('kHubs').textContent=nf.format(hub?1:hs.length);
+  $('bars').innerHTML=hs.length?hs.map(([h,n])=>`<div class="row${h===hub?' sel':''}" data-h="${esc(h)}" role="button" tabindex="0"><span class="nm">${esc(h)}</span><span class="t"><i style="width:${(n/mx*100).toFixed(1)}%"></i></span><span class="v">${nf.format(n)}</span></div>`).join(''):'<div class="mut">No rows</div>';
+  const bySt=new Map();set.forEach(x=>{const k=x.sid+'|'+x.sn;const o=bySt.get(k)||{sid:x.sid,sn:x.sn,h:new Map(),n:0};o.n++;o.h.set(x.hub,(o.h.get(x.hub)||0)+1);bySt.set(k,o)});
+  $('kStars').textContent=nf.format(bySt.size);
+  $('stars').innerHTML=[...bySt.values()].sort((a,b)=>b.n-a.n).slice(0,15).map((o,i)=>`<tr><td class="num">${i+1}</td><td class="ltr">${esc(o.sid)}</td><td class="ltr">${esc(o.sn)}</td><td class="ltr">${esc([...o.h].sort((a,b)=>b[1]-a[1]).map(e=>e[0]).join(', '))}</td><td class="num"><b>${nf.format(o.n)}</b></td></tr>`).join('')||'<tr><td colspan="5" class="mut">No data</td></tr>';
+}
+
+function table(){
+  const pages=Math.max(1,Math.ceil(VIEW.length/PER));page=Math.min(page,pages-1);
+  $('cnt').textContent=`${nf.format(VIEW.length)} rows`;
+  $('tb').innerHTML=VIEW.slice(page*PER,page*PER+PER).map(x=>`<tr><td class="ltr">${esc(x.tn)}</td><td class="num">${esc(x.ds)}</td><td class="ltr">${esc(x.hub)}</td><td class="ltr">${esc(x.sid)}</td><td class="ltr">${esc(x.sn)}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">No rows match these filters</td></tr>';
+  $('pg').textContent=`Page ${page+1} of ${pages}`;$('prev').disabled=page===0;$('next').disabled=page>=pages-1;
+}
+
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');setTimeout(()=>e.classList.remove('on'),2200);}
+
+$('file').addEventListener('change',e=>{if(e.target.files[0])load(e.target.files[0]);e.target.value='';});
+const dz=$('drop');
+['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('on')}));
+['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('on')}));
+dz.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)load(f);});
+['q','hub','d1','d2'].forEach(id=>$(id).addEventListener('input',apply));
+$('clear').onclick=()=>{['q','hub','d1','d2'].forEach(id=>$(id).value='');apply();};
+$('prev').onclick=()=>{page--;table();};$('next').onclick=()=>{page++;table();};
+const pick=el=>{const r=el.closest('.row');if(!r)return;$('hub').value=$('hub').value===r.dataset.h?'':r.dataset.h;apply();};
+$('bars').addEventListener('click',e=>pick(e.target));
+$('bars').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e.target);}});
+let DL=null;
+$('dl').hidden=false;
+$('dl').onclick=async()=>{
+  const wb=XLSX.utils.book_new();
+  const rows=VIEW.map(x=>({'Tracking Number':x.tn,'Lost Date':x.d||x.ds,'Liable Hub Name':x.hub,'Liable Star ID':x.sid,'Liable Star Name':x.sn}));
+  const ws=XLSX.utils.json_to_sheet(rows,{header:COLS,cellDates:true,dateNF:'yyyy-mm-dd'});
+  ws['!cols']=[{wch:20},{wch:12},{wch:24},{wch:14},{wch:30}];ws['!autofilter']={ref:ws['!ref']};
+  XLSX.utils.book_append_sheet(wb,ws,'Lost Shipments');
+  const cnt=(k)=>{const m=new Map();VIEW.forEach(x=>{const key=k(x);m.set(key,(m.get(key)||0)+1)});return [...m].sort((a,b)=>b[1]-a[1]);};
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(cnt(x=>x.hub).map(([h,n])=>({'Liable Hub Name':h,'Lost Count':n}))),'By Hub');
+  const st=new Map();VIEW.forEach(x=>{const k=x.sid+'|'+x.sn;const o=st.get(k)||{'Liable Star ID':x.sid,'Liable Star Name':x.sn,'Liable Hub Name':x.hub,'Lost Count':0};o['Lost Count']++;st.set(k,o)});
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([...st.values()].sort((a,b)=>b['Lost Count']-a['Lost Count'])),'By Star');
+  const buf=XLSX.write(wb,{bookType:'xlsx',type:'array'});
+  const hub=$('hub').value;
+  const name=`Lost Shipments${hub?' - '+hub.replace(/[^\w \-]/g,''):''} ${fmtD(new Date())}.xlsx`;
+  if(!DL){const u=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const l=document.createElement('a');l.href=u;l.download=name;document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);toast('File downloaded');return;}
+  try{await DL.save({filename:name,data:new Blob([buf])});toast('File downloaded');}
+  catch(e){const c=e?.code;if(c==='declined')return;toast(c==='rate_limited'?'Wait a moment and try again':c==='host_unavailable'?'Open the page in a browser to download':'Download is not available here');if(['unavailable','not_granted','capability_disabled','capability_removed','host_unavailable'].includes(c))$('dl').hidden=true;}
+};
+$('copy').onclick=async()=>{
+  const clean=s=>String(s).replace(/[\t\r\n]+/g,' ');
+  const tsv=[COLS.join('\t'),...VIEW.map(x=>[x.tn,x.ds,x.hub,x.sid,x.sn].map(clean).join('\t'))].join('\n');
+  try{await navigator.clipboard.writeText(tsv);toast(`Copied ${nf.format(VIEW.length)} rows — paste into Excel`);}catch{toast('The browser blocked copying');}
+};
+}
+</script>
+</body>
+</html>
